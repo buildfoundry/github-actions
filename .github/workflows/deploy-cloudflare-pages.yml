@@ -35,6 +35,9 @@ on:
       fail-if-unconfigured:
         type: string
         default: "false"
+      platform:
+        type: string
+        default: "pages"
     secrets:
       CLOUDFLARE_API_TOKEN:
         required: false
@@ -63,4 +66,5 @@ jobs:
           node-version: ${{ inputs.node-version }}
           lockfile: ${{ inputs.lockfile }}
           fail-if-unconfigured: ${{ inputs.fail-if-unconfigured }}
+          platform: ${{ inputs.platform }}
           version: ${{ inputs.version }}

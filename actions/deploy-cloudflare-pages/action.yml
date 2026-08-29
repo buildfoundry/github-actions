@@ -1,14 +1,15 @@
-name: Deploy Cloudflare Pages
+name: Deploy Cloudflare frontend
 description: >
-  Publish a frontend directory to Cloudflare Pages. Works in any repository.
-  Skips when api-token or account-id is empty unless fail-if-unconfigured is true.
+  Build (optional) and publish a frontend. platform=pages uses wrangler pages
+  deploy (needs a Pages project). platform=workers uses wrangler deploy (needs
+  a Worker whose name matches wrangler.toml).
 author: BuildFoundry
 branding:
   icon: cloud
   color: orange
 inputs:
   api-token:
-    description: Cloudflare API token with Pages Edit
+    description: Cloudflare API token (Pages Edit and/or Workers Scripts Edit)
     required: false
     default: ""
   account-id:
@@ -16,14 +17,18 @@ inputs:
     required: false
     default: ""
   project-name:
-    description: Cloudflare Pages project name
+    description: Pages project name (pages) or label in the job summary (workers)
     required: true
+  platform:
+    description: '"pages" (wrangler pages deploy) or "workers" (wrangler deploy)'
+    required: false
+    default: "pages"
   working-directory:
     description: Directory that contains package.json / wrangler.toml
     required: false
     default: "."
   dist-path:
-    description: Build output directory relative to working-directory
+    description: Build output directory relative to working-directory (pages only)
     required: false
     default: "dist"
   build:
@@ -41,6 +46,10 @@ inputs:
     description: Lockfile name relative to working-directory
     required: false
     default: "package-lock.json"
+  wrangler-version:
+    description: Wrangler version installed by wrangler-action
+    required: false
+    default: "4"
   fail-if-unconfigured:
     description: '"true" to fail the job when Cloudflare credentials are missing'
     required: false
@@ -71,7 +80,7 @@ runs:
             exit 1
           fi
           echo "skipped=true" >> "$GITHUB_OUTPUT"
-          echo "Cloudflare credentials are not set — skipping Pages deploy." >> "$GITHUB_STEP_SUMMARY"
+          echo "Cloudflare credentials are not set — skipping frontend deploy." >> "$GITHUB_STEP_SUMMARY"
         else
           echo "skipped=false" >> "$GITHUB_OUTPUT"
         fi
@@ -87,20 +96,33 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       run: ${{ inputs.build-command }}
     - name: Publish to Cloudflare Pages
-      if: ${{ steps.gate.outputs.skipped != 'true' }}
+      if: ${{ steps.gate.outputs.skipped != 'true' && inputs.platform != 'workers' }}
       uses: cloudflare/wrangler-action@v3
       with:
         apiToken: ${{ inputs.api-token }}
         accountId: ${{ inputs.account-id }}
         workingDirectory: ${{ inputs.working-directory }}
+        wranglerVersion: ${{ inputs.wrangler-version }}
         command: pages deploy ${{ inputs.dist-path }} --project-name=${{ inputs.project-name }} --commit-dirty=true
+    - name: Publish to Cloudflare Worker
+      if: ${{ steps.gate.outputs.skipped != 'true' && inputs.platform == 'workers' }}
+      uses: cloudflare/wrangler-action@v3
+      with:
+        apiToken: ${{ inputs.api-token }}
+        accountId: ${{ inputs.account-id }}
+        workingDirectory: ${{ inputs.working-directory }}
+        wranglerVersion: ${{ inputs.wrangler-version }}
+        command: deploy
     - name: Record frontend deploy
       if: ${{ steps.gate.outputs.skipped != 'true' }}
       shell: bash
       env:
         PROJECT: ${{ inputs.project-name }}
         VERSION: ${{ inputs.version }}
+        PLATFORM: ${{ inputs.platform }}
       run: |
-        msg="Frontend deployed to Cloudflare Pages as **${PROJECT}**"
+        kind="Cloudflare Pages"
+        if [ "$PLATFORM" = "workers" ]; then kind="Cloudflare Worker"; fi
+        msg="Frontend deployed as ${kind} **${PROJECT}**"
         if [ -n "$VERSION" ]; then msg="$msg v${VERSION}"; fi
         echo "$msg" >> "$GITHUB_STEP_SUMMARY"

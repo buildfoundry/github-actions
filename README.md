@@ -17,7 +17,7 @@ Use these from any repository. Pass tokens as inputs (not repo-specific secret n
 | Action | What it does |
 | --- | --- |
 | [`actions/setup-node-npm`](actions/setup-node-npm/action.yml) | Node.js + `npm ci` with lockfile cache |
-| [`actions/deploy-cloudflare-pages`](actions/deploy-cloudflare-pages/action.yml) | Build (optional) and publish to **Cloudflare Pages** |
+| [`actions/deploy-cloudflare-pages`](actions/deploy-cloudflare-pages/action.yml) | Build (optional) and publish to **Cloudflare Pages** or a **Worker** (`platform: workers`) |
 | [`actions/deploy-supabase`](actions/deploy-supabase/action.yml) | `supabase db push` + Edge Functions |
 | [`actions/semantic-release`](actions/semantic-release/action.yml) | Semver **x.x.x**, changelog, GitHub Release |
 | [`actions/require-pr-branch`](actions/require-pr-branch/action.yml) | Only `stage` (or another head) may PR into `main` |
@@ -41,7 +41,10 @@ jobs:
           working-directory: .          # folder with package.json / wrangler.toml
           dist-path: dist
           build: "true"                 # "false" if dist is already built
+          platform: pages               # or "workers" for wrangler deploy
 ```
+
+For a Worker that already exists in the dashboard (static assets, `wrangler.toml` `[assets]`), set `platform: workers`. The Worker **name** in `wrangler.toml` must match. Token needs **Account → Workers Scripts → Edit**.
 
 ### Supabase — any project
 
