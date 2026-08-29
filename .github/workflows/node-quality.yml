@@ -1,0 +1,99 @@
+# Lint, test, and production-build a Node/npm app.
+name: Node quality
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory that contains package.json
+        type: string
+        default: "."
+      node-version:
+        type: string
+        default: "22"
+      lockfile:
+        type: string
+        default: "package-lock.json"
+      lint-command:
+        type: string
+        default: "npm run lint"
+      test-command:
+        type: string
+        default: "npm test"
+      build-command:
+        type: string
+        default: "npm run build"
+      dist-path:
+        description: Build output path relative to working-directory
+        type: string
+        default: "dist"
+      artifact-name:
+        type: string
+        default: "frontend-dist"
+      run-lint:
+        type: boolean
+        default: true
+      run-test:
+        type: boolean
+        default: true
+      run-build:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint
+    if: inputs.run-lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: buildfoundry/github-actions/actions/setup-node-npm@main
+        with:
+          node-version: ${{ inputs.node-version }}
+          working-directory: ${{ inputs.working-directory }}
+          lockfile: ${{ inputs.lockfile }}
+      - run: ${{ inputs.lint-command }}
+
+  test:
+    name: Test
+    if: inputs.run-test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: buildfoundry/github-actions/actions/setup-node-npm@main
+        with:
+          node-version: ${{ inputs.node-version }}
+          working-directory: ${{ inputs.working-directory }}
+          lockfile: ${{ inputs.lockfile }}
+      - run: ${{ inputs.test-command }}
+
+  build:
+    name: Build
+    if: inputs.run-build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: buildfoundry/github-actions/actions/setup-node-npm@main
+        with:
+          node-version: ${{ inputs.node-version }}
+          working-directory: ${{ inputs.working-directory }}
+          lockfile: ${{ inputs.lockfile }}
+      - run: ${{ inputs.build-command }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ inputs.working-directory }}/${{ inputs.dist-path }}
+          retention-days: 7
+          if-no-files-found: error

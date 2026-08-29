@@ -1,0 +1,35 @@
+# Fail a pull request into a protected branch unless it comes from the allowed head.
+# No-ops on non-pull_request events so callers can always include this job.
+name: Require PR branch
+
+on:
+  workflow_call:
+    inputs:
+      allowed-head:
+        description: Branch that is allowed to open PRs into the protected base
+        type: string
+        default: "stage"
+      protected-base:
+        description: Protected branch PRs must target
+        type: string
+        default: "main"
+
+jobs:
+  require-branch:
+    name: PR source is ${{ inputs.allowed-head }}
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce ${{ inputs.allowed-head }} → ${{ inputs.protected-base }}
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+          ALLOWED: ${{ inputs.allowed-head }}
+          PROTECTED: ${{ inputs.protected-base }}
+        run: |
+          set -euo pipefail
+          echo "PR $HEAD → $BASE"
+          if [ "$BASE" = "$PROTECTED" ] && [ "$HEAD" != "$ALLOWED" ]; then
+            echo "::error::$PROTECTED is protected. Open PRs against $PROTECTED from \`$ALLOWED\` only."
+            exit 1
+          fi
