@@ -1,0 +1,83 @@
+name: Deploy Supabase
+description: >
+  Link a Supabase project, push migrations, and deploy Edge Functions when present.
+  Works in any repository. Skips when access-token or project-id is empty unless
+  fail-if-unconfigured is true.
+author: BuildFoundry
+branding:
+  icon: database
+  color: green
+inputs:
+  access-token:
+    description: Supabase access token
+    required: false
+    default: ""
+  project-id:
+    description: Supabase project ref
+    required: false
+    default: ""
+  working-directory:
+    description: Directory that contains the supabase/ folder
+    required: false
+    default: "."
+  fail-if-unconfigured:
+    description: '"true" to fail the job when Supabase credentials are missing'
+    required: false
+    default: "false"
+  deploy-functions:
+    description: '"true" to deploy Edge Functions when supabase/functions exists'
+    required: false
+    default: "true"
+outputs:
+  skipped:
+    description: '"true" when the deploy was skipped for missing credentials'
+    value: ${{ steps.gate.outputs.skipped }}
+runs:
+  using: composite
+  steps:
+    - name: Check Supabase credentials
+      id: gate
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.access-token }}
+        REF: ${{ inputs.project-id }}
+        FAIL: ${{ inputs.fail-if-unconfigured }}
+      run: |
+        set -euo pipefail
+        if [ -z "$TOKEN" ] || [ -z "$REF" ]; then
+          if [ "$FAIL" = "true" ]; then
+            echo "::error::Supabase access-token and project-id are required."
+            exit 1
+          fi
+          echo "skipped=true" >> "$GITHUB_OUTPUT"
+          echo "Supabase credentials are not set — skipping backend deploy." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "skipped=false" >> "$GITHUB_OUTPUT"
+        fi
+    - uses: supabase/setup-cli@v1
+      if: ${{ steps.gate.outputs.skipped != 'true' }}
+      with:
+        version: latest
+    - name: Link and push database
+      if: ${{ steps.gate.outputs.skipped != 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SUPABASE_ACCESS_TOKEN: ${{ inputs.access-token }}
+        SUPABASE_PROJECT_ID: ${{ inputs.project-id }}
+        DEPLOY_FNS: ${{ inputs.deploy-functions }}
+      run: |
+        set -euo pipefail
+        supabase link --project-ref "$SUPABASE_PROJECT_ID"
+        supabase db push
+        if [ "$DEPLOY_FNS" = "true" ] && compgen -G "supabase/functions/*/index.ts" > /dev/null; then
+          supabase functions deploy --all
+        else
+          echo "No Edge Functions to deploy (or deploy-functions is false)."
+        fi
+    - name: Record backend deploy
+      if: ${{ steps.gate.outputs.skipped != 'true' }}
+      shell: bash
+      env:
+        REF: ${{ inputs.project-id }}
+      run: echo "Backend deployed to Supabase project **${REF}**." >> "$GITHUB_STEP_SUMMARY"

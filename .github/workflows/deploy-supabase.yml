@@ -1,14 +1,27 @@
-# Push Supabase migrations and deploy Edge Functions when present.
-# Skips cleanly when SUPABASE_ACCESS_TOKEN or SUPABASE_PROJECT_ID is unset.
+# Thin job wrapper around actions/deploy-supabase.
+# Prefer the action directly when composing several steps in your own workflow.
 name: Deploy Supabase
 
 on:
   workflow_call:
     inputs:
+      working-directory:
+        type: string
+        default: "."
       environment:
-        description: GitHub Environment name
         type: string
         default: "production"
+      fail-if-unconfigured:
+        type: string
+        default: "false"
+      deploy-functions:
+        type: string
+        default: "true"
+    secrets:
+      SUPABASE_ACCESS_TOKEN:
+        required: false
+      SUPABASE_PROJECT_ID:
+        required: false
 
 permissions:
   contents: read
@@ -20,36 +33,10 @@ jobs:
     environment: ${{ inputs.environment }}
     steps:
       - uses: actions/checkout@v4
-      - name: Skip if Supabase is not configured
-        id: sb
-        env:
-          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          REF: ${{ secrets.SUPABASE_PROJECT_ID }}
-        run: |
-          if [ -z "$TOKEN" ] || [ -z "$REF" ]; then
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "Supabase secrets are not set — skipping backend deploy." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: supabase/setup-cli@v1
-        if: steps.sb.outputs.present == 'true'
+      - uses: buildfoundry/github-actions/actions/deploy-supabase@main
         with:
-          version: latest
-      - name: Link and push database
-        if: steps.sb.outputs.present == 'true'
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
-        run: |
-          set -euo pipefail
-          supabase link --project-ref "$SUPABASE_PROJECT_ID"
-          supabase db push
-          if compgen -G "supabase/functions/*/index.ts" > /dev/null; then
-            supabase functions deploy --all
-          else
-            echo "No Edge Functions to deploy."
-          fi
-      - name: Record backend deploy
-        if: steps.sb.outputs.present == 'true'
-        run: echo "Backend deployed to Supabase project **${{ secrets.SUPABASE_PROJECT_ID }}**." >> "$GITHUB_STEP_SUMMARY"
+          access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          project-id: ${{ secrets.SUPABASE_PROJECT_ID }}
+          working-directory: ${{ inputs.working-directory }}
+          fail-if-unconfigured: ${{ inputs.fail-if-unconfigured }}
+          deploy-functions: ${{ inputs.deploy-functions }}

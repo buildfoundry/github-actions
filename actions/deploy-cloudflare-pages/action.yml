@@ -1,0 +1,106 @@
+name: Deploy Cloudflare Pages
+description: >
+  Publish a frontend directory to Cloudflare Pages. Works in any repository.
+  Skips when api-token or account-id is empty unless fail-if-unconfigured is true.
+author: BuildFoundry
+branding:
+  icon: cloud
+  color: orange
+inputs:
+  api-token:
+    description: Cloudflare API token with Pages Edit
+    required: false
+    default: ""
+  account-id:
+    description: Cloudflare account ID
+    required: false
+    default: ""
+  project-name:
+    description: Cloudflare Pages project name
+    required: true
+  working-directory:
+    description: Directory that contains package.json / wrangler.toml
+    required: false
+    default: "."
+  dist-path:
+    description: Build output directory relative to working-directory
+    required: false
+    default: "dist"
+  build:
+    description: '"true" to npm ci and run build-command before deploy'
+    required: false
+    default: "true"
+  build-command:
+    description: Build command, run in working-directory when build is true
+    required: false
+    default: "npm run build"
+  node-version:
+    required: false
+    default: "22"
+  lockfile:
+    description: Lockfile name relative to working-directory
+    required: false
+    default: "package-lock.json"
+  fail-if-unconfigured:
+    description: '"true" to fail the job when Cloudflare credentials are missing'
+    required: false
+    default: "false"
+  version:
+    description: Optional version label for the job summary
+    required: false
+    default: ""
+outputs:
+  skipped:
+    description: '"true" when the deploy was skipped for missing credentials'
+    value: ${{ steps.gate.outputs.skipped }}
+runs:
+  using: composite
+  steps:
+    - name: Check Cloudflare credentials
+      id: gate
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.api-token }}
+        ACCOUNT: ${{ inputs.account-id }}
+        FAIL: ${{ inputs.fail-if-unconfigured }}
+      run: |
+        set -euo pipefail
+        if [ -z "$TOKEN" ] || [ -z "$ACCOUNT" ]; then
+          if [ "$FAIL" = "true" ]; then
+            echo "::error::Cloudflare api-token and account-id are required."
+            exit 1
+          fi
+          echo "skipped=true" >> "$GITHUB_OUTPUT"
+          echo "Cloudflare credentials are not set — skipping Pages deploy." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "skipped=false" >> "$GITHUB_OUTPUT"
+        fi
+    - uses: buildfoundry/github-actions/actions/setup-node-npm@main
+      if: ${{ steps.gate.outputs.skipped != 'true' && inputs.build == 'true' }}
+      with:
+        node-version: ${{ inputs.node-version }}
+        working-directory: ${{ inputs.working-directory }}
+        lockfile: ${{ inputs.lockfile }}
+    - name: Production build
+      if: ${{ steps.gate.outputs.skipped != 'true' && inputs.build == 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: ${{ inputs.build-command }}
+    - name: Publish to Cloudflare Pages
+      if: ${{ steps.gate.outputs.skipped != 'true' }}
+      uses: cloudflare/wrangler-action@v3
+      with:
+        apiToken: ${{ inputs.api-token }}
+        accountId: ${{ inputs.account-id }}
+        workingDirectory: ${{ inputs.working-directory }}
+        command: pages deploy ${{ inputs.dist-path }} --project-name=${{ inputs.project-name }} --commit-dirty=true
+    - name: Record frontend deploy
+      if: ${{ steps.gate.outputs.skipped != 'true' }}
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project-name }}
+        VERSION: ${{ inputs.version }}
+      run: |
+        msg="Frontend deployed to Cloudflare Pages as **${PROJECT}**"
+        if [ -n "$VERSION" ]; then msg="$msg v${VERSION}"; fi
+        echo "$msg" >> "$GITHUB_STEP_SUMMARY"

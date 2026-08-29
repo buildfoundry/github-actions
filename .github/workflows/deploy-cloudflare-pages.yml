@@ -1,20 +1,17 @@
-# Build (optional) and publish a frontend directory to Cloudflare Pages.
-# Skips cleanly when CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is unset.
+# Thin job wrapper around actions/deploy-cloudflare-pages.
+# Prefer the action directly when composing several steps in your own workflow.
 name: Deploy Cloudflare Pages
 
 on:
   workflow_call:
     inputs:
       working-directory:
-        description: Directory that contains the Pages project (wrangler.toml, dist)
         type: string
         default: "."
       project-name:
-        description: Cloudflare Pages project name
         type: string
         required: true
       dist-path:
-        description: Build output directory relative to working-directory
         type: string
         default: "dist"
       node-version:
@@ -23,21 +20,26 @@ on:
       lockfile:
         type: string
         default: "package-lock.json"
+      build:
+        type: string
+        default: "true"
       build-command:
-        description: If set, run this in working-directory before deploy
         type: string
         default: "npm run build"
-      skip-build:
-        type: boolean
-        default: false
       environment:
-        description: GitHub Environment name
         type: string
         default: "production"
       version:
-        description: Optional version label for the job summary
         type: string
         default: ""
+      fail-if-unconfigured:
+        type: string
+        default: "false"
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: false
+      CLOUDFLARE_ACCOUNT_ID:
+        required: false
 
 permissions:
   contents: read
@@ -49,42 +51,16 @@ jobs:
     environment: ${{ inputs.environment }}
     steps:
       - uses: actions/checkout@v4
-      - name: Skip if Cloudflare is not configured
-        id: cf
-        env:
-          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [ -z "$TOKEN" ] || [ -z "$ACCOUNT" ]; then
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "Cloudflare secrets are not set — skipping Pages deploy." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          fi
-      - uses: buildfoundry/github-actions/actions/setup-node-npm@main
-        if: steps.cf.outputs.present == 'true' && !inputs.skip-build
+      - uses: buildfoundry/github-actions/actions/deploy-cloudflare-pages@main
         with:
-          node-version: ${{ inputs.node-version }}
+          api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          project-name: ${{ inputs.project-name }}
           working-directory: ${{ inputs.working-directory }}
+          dist-path: ${{ inputs.dist-path }}
+          build: ${{ inputs.build }}
+          build-command: ${{ inputs.build-command }}
+          node-version: ${{ inputs.node-version }}
           lockfile: ${{ inputs.lockfile }}
-      - name: Production build
-        if: steps.cf.outputs.present == 'true' && !inputs.skip-build
-        working-directory: ${{ inputs.working-directory }}
-        run: ${{ inputs.build-command }}
-      - name: Publish to Cloudflare Pages
-        if: steps.cf.outputs.present == 'true'
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: ${{ inputs.working-directory }}
-          command: pages deploy ${{ inputs.dist-path }} --project-name=${{ inputs.project-name }} --commit-dirty=true
-      - name: Record frontend deploy
-        if: steps.cf.outputs.present == 'true'
-        env:
-          PROJECT: ${{ inputs.project-name }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          msg="Frontend deployed to Cloudflare Pages as **${PROJECT}**"
-          if [ -n "$VERSION" ]; then msg="$msg v${VERSION}"; fi
-          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fail-if-unconfigured: ${{ inputs.fail-if-unconfigured }}
+          version: ${{ inputs.version }}

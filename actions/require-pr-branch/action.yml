@@ -1,0 +1,33 @@
+name: Require PR branch
+description: Fail a pull request into a protected base unless it comes from the allowed head. No-ops outside pull_request events.
+author: BuildFoundry
+branding:
+  icon: git-branch
+  color: blue
+inputs:
+  allowed-head:
+    description: Branch allowed to open PRs into the protected base
+    required: false
+    default: "stage"
+  protected-base:
+    description: Protected branch PRs must target
+    required: false
+    default: "main"
+runs:
+  using: composite
+  steps:
+    - name: Enforce ${{ inputs.allowed-head }} → ${{ inputs.protected-base }}
+      if: ${{ github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        HEAD: ${{ github.head_ref }}
+        BASE: ${{ github.base_ref }}
+        ALLOWED: ${{ inputs.allowed-head }}
+        PROTECTED: ${{ inputs.protected-base }}
+      run: |
+        set -euo pipefail
+        echo "PR $HEAD → $BASE"
+        if [ "$BASE" = "$PROTECTED" ] && [ "$HEAD" != "$ALLOWED" ]; then
+          echo "::error::$PROTECTED is protected. Open PRs against $PROTECTED from \`$ALLOWED\` only."
+          exit 1
+        fi

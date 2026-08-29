@@ -1,0 +1,58 @@
+name: Semantic Release
+description: >
+  Compute x.x.x from Conventional Commits, update CHANGELOG.md, tag, and publish
+  a GitHub Release. Put `.releaserc.json` in the caller repository.
+author: BuildFoundry
+branding:
+  icon: tag
+  color: purple
+inputs:
+  github-token:
+    description: Token that can create tags, releases, and (optionally) push to the default branch
+    required: true
+  node-version:
+    required: false
+    default: "22"
+  semantic-version:
+    description: semantic-release version passed to cycjimmy/semantic-release-action
+    required: false
+    default: "24.2.0"
+outputs:
+  new_release_published:
+    description: '"true" when a new release was published'
+    value: ${{ steps.semantic.outputs.new_release_published }}
+  new_release_version:
+    description: Version without the v prefix
+    value: ${{ steps.semantic.outputs.new_release_version }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+    - name: Semantic Release
+      id: semantic
+      uses: cycjimmy/semantic-release-action@v4
+      with:
+        semantic_version: ${{ inputs.semantic-version }}
+        extra_plugins: |
+          conventional-changelog-conventionalcommits@8.0.0
+          @semantic-release/changelog@6.0.3
+          @semantic-release/git@10.0.1
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        GIT_AUTHOR_NAME: github-actions[bot]
+        GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        GIT_COMMITTER_NAME: github-actions[bot]
+        GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    - name: Summary
+      shell: bash
+      env:
+        PUBLISHED: ${{ steps.semantic.outputs.new_release_published }}
+        VERSION: ${{ steps.semantic.outputs.new_release_version }}
+      run: |
+        if [ "$PUBLISHED" = "true" ]; then
+          echo "Released **v${VERSION}**" >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "No release (no qualifying commits since the last tag)." >> "$GITHUB_STEP_SUMMARY"
+        fi

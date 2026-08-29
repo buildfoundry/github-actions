@@ -1,71 +1,82 @@
 # github-actions
 
-Reusable [GitHub Actions](https://docs.github.com/en/actions/using-workflows/reusing-workflows) and composite actions for BuildFoundry repos.
+Reusable **composite actions** (use in any job, any project) and optional **workflow wrappers**.
 
-Pin a tag (recommended) or `main`:
+Pin `main` or a tag:
 
 ```yaml
-uses: buildfoundry/github-actions/.github/workflows/node-quality.yml@main
+- uses: buildfoundry/github-actions/actions/deploy-cloudflare-pages@main
 ```
 
-For organization private repos, allow this repository under **Actions → General → Access**.
+For organization private repos: **Actions → General → Access**.
 
-## Workflows
+## Composite actions (the components)
 
-| Workflow | When to call it |
-| --- | --- |
-| [`node-quality.yml`](.github/workflows/node-quality.yml) | Lint, unit tests, production build |
-| [`require-pr-branch.yml`](.github/workflows/require-pr-branch.yml) | Only `stage` (or another head) may PR into `main` |
-| [`conventional-pr-title.yml`](.github/workflows/conventional-pr-title.yml) | Conventional Commits PR titles for semver |
-| [`semantic-release.yml`](.github/workflows/semantic-release.yml) | Compute **x.x.x**, changelog, GitHub Release |
-| [`deploy-cloudflare-pages.yml`](.github/workflows/deploy-cloudflare-pages.yml) | Deploy frontend to Cloudflare Pages |
-| [`deploy-supabase.yml`](.github/workflows/deploy-supabase.yml) | `supabase db push` + Edge Functions |
-| [`release-web.yml`](.github/workflows/release-web.yml) | Quality → release → frontend + backend |
+Use these from any repository. Pass tokens as inputs (not repo-specific secret names).
 
-## Composite actions
-
-| Action | Purpose |
+| Action | What it does |
 | --- | --- |
 | [`actions/setup-node-npm`](actions/setup-node-npm/action.yml) | Node.js + `npm ci` with lockfile cache |
+| [`actions/deploy-cloudflare-pages`](actions/deploy-cloudflare-pages/action.yml) | Build (optional) and publish to **Cloudflare Pages** |
+| [`actions/deploy-supabase`](actions/deploy-supabase/action.yml) | `supabase db push` + Edge Functions |
+| [`actions/semantic-release`](actions/semantic-release/action.yml) | Semver **x.x.x**, changelog, GitHub Release |
+| [`actions/require-pr-branch`](actions/require-pr-branch/action.yml) | Only `stage` (or another head) may PR into `main` |
 
-Reusable workflows reference the composite action as `buildfoundry/github-actions/actions/setup-node-npm@main` (not a relative path), because the checkout belongs to the **caller**.
+Cloudflare and Supabase deploys **skip** when credentials are empty, unless you set `fail-if-unconfigured: true`.
 
-## Example — protected `main`, develop on `stage`
-
-```yaml
-# .github/workflows/ci.yml
-name: CI
-on:
-  push:
-    branches: [stage, main]
-  pull_request:
-    branches: [main]
-jobs:
-  require-stage:
-    uses: buildfoundry/github-actions/.github/workflows/require-pr-branch.yml@main
-    with:
-      allowed-head: stage
-      protected-base: main
-  quality:
-    uses: buildfoundry/github-actions/.github/workflows/node-quality.yml@main
-    with:
-      working-directory: app
-```
+### Cloudflare Pages — any project
 
 ```yaml
-# .github/workflows/pr-title.yml
-name: PR title
-on:
-  pull_request:
-    types: [opened, edited, synchronize, reopened]
-    branches: [main]
-permissions:
-  pull-requests: write
 jobs:
-  title:
-    uses: buildfoundry/github-actions/.github/workflows/conventional-pr-title.yml@main
-    secrets: inherit
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: buildfoundry/github-actions/actions/deploy-cloudflare-pages@main
+        with:
+          api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          project-name: my-pages-project
+          working-directory: .          # folder with package.json / wrangler.toml
+          dist-path: dist
+          build: "true"                 # "false" if dist is already built
 ```
+
+### Supabase — any project
+
+```yaml
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: buildfoundry/github-actions/actions/deploy-supabase@main
+        with:
+          access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          project-id: ${{ secrets.SUPABASE_PROJECT_ID }}
+          working-directory: .          # folder that contains supabase/
+```
+
+## Workflows (optional job wrappers)
+
+Same components, as `workflow_call` jobs — useful when you want a one-liner job. Prefer the **actions** when you compose several pieces yourself.
+
+| Workflow | Wraps |
+| --- | --- |
+| [`node-quality.yml`](.github/workflows/node-quality.yml) | Lint, test, and build as **parallel jobs** (not a single action) |
+| [`conventional-pr-title.yml`](.github/workflows/conventional-pr-title.yml) | Conventional Commits PR titles |
+| [`require-pr-branch.yml`](.github/workflows/require-pr-branch.yml) | `require-pr-branch` action |
+| [`semantic-release.yml`](.github/workflows/semantic-release.yml) | `semantic-release` action |
+| [`deploy-cloudflare-pages.yml`](.github/workflows/deploy-cloudflare-pages.yml) | `deploy-cloudflare-pages` action |
+| [`deploy-supabase.yml`](.github/workflows/deploy-supabase.yml) | `deploy-supabase` action |
+
+Keep [semantic-release](https://github.com/semantic-release/semantic-release) config (`.releaserc.json`) in the **caller**.
+
+## Compose in your repo
+
+Do not call a combined “release everything” workflow. Wire the pieces in the project:
 
 ```yaml
 # .github/workflows/release.yml
@@ -78,27 +89,47 @@ permissions:
   contents: write
   issues: write
   pull-requests: write
-  id-token: write
 jobs:
-  release:
-    uses: buildfoundry/github-actions/.github/workflows/release-web.yml@main
+  quality:
+    uses: buildfoundry/github-actions/.github/workflows/node-quality.yml@main
     with:
       working-directory: app
-      cloudflare-project: my-pages-project
+  version:
+    needs: quality
+    uses: buildfoundry/github-actions/.github/workflows/semantic-release.yml@main
     secrets: inherit
+  deploy-frontend:
+    needs: [quality, version]
+    if: needs.version.outputs.published == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: buildfoundry/github-actions/actions/deploy-cloudflare-pages@main
+        with:
+          api-token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          project-name: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+          working-directory: app
+          version: ${{ needs.version.outputs.version }}
+  deploy-backend:
+    needs: [quality, version]
+    if: needs.version.outputs.published == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: buildfoundry/github-actions/actions/deploy-supabase@main
+        with:
+          access-token: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          project-id: ${{ secrets.SUPABASE_PROJECT_ID }}
 ```
 
-Keep a [semantic-release](https://github.com/semantic-release/semantic-release) config (`.releaserc.json`) in the **caller** so version assets (`CHANGELOG.md`, `package.json`) stay project-specific.
+## Caller secrets
 
-## Secrets and variables (caller)
-
-| Name | Used by |
+| Input on the action | Typical secret / variable |
 | --- | --- |
-| `RELEASE_GITHUB_TOKEN` | Optional PAT/App token that can push tags and changelog commits to protected `main`. Falls back to `GITHUB_TOKEN`. |
-| `CLOUDFLARE_API_TOKEN` | Pages deploy |
-| `CLOUDFLARE_ACCOUNT_ID` | Pages deploy |
-| `CLOUDFLARE_PAGES_PROJECT` | Optional; pass as `cloudflare-project` from the caller |
-| `SUPABASE_ACCESS_TOKEN` | Backend deploy |
-| `SUPABASE_PROJECT_ID` | Backend deploy |
-
-Missing Cloudflare or Supabase secrets skip that deploy instead of failing the release.
+| `github-token` | `RELEASE_GITHUB_TOKEN` or `GITHUB_TOKEN` |
+| `api-token` / `account-id` | `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` |
+| `project-name` | `CLOUDFLARE_PAGES_PROJECT` (variable) |
+| `access-token` / `project-id` | `SUPABASE_ACCESS_TOKEN` / `SUPABASE_PROJECT_ID` |

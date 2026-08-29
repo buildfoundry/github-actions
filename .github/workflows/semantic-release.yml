@@ -1,6 +1,4 @@
-# Compute x.x.x from Conventional Commits, update CHANGELOG.md, tag, and publish
-# a GitHub Release. Project-specific plugin config lives in the caller as
-# `.releaserc.json` / `.releaserc.*`.
+# Thin job wrapper around actions/semantic-release.
 name: Semantic release
 
 on:
@@ -30,28 +28,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Semantic Release
+      - uses: buildfoundry/github-actions/actions/semantic-release@main
         id: semantic
-        uses: cycjimmy/semantic-release-action@v4
         with:
-          semantic_version: 24.2.0
-          extra_plugins: |
-            conventional-changelog-conventionalcommits@8.0.0
-            @semantic-release/changelog@6.0.3
-            @semantic-release/git@10.0.1
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
-          GIT_AUTHOR_NAME: github-actions[bot]
-          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-          GIT_COMMITTER_NAME: github-actions[bot]
-          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-      - name: Summary
-        run: |
-          if [ "${{ steps.semantic.outputs.new_release_published }}" = "true" ]; then
-            echo "Released **v${{ steps.semantic.outputs.new_release_version }}**" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No release (no qualifying commits since the last tag)." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          github-token: ${{ secrets.RELEASE_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
