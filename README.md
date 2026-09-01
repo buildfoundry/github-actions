@@ -71,11 +71,63 @@ Same components, as `workflow_call` jobs — useful when you want a one-liner jo
 | [`node-quality.yml`](.github/workflows/node-quality.yml) | Lint, test, and build as **parallel jobs** (not a single action) |
 | [`conventional-pr-title.yml`](.github/workflows/conventional-pr-title.yml) | Conventional Commits PR titles |
 | [`require-pr-branch.yml`](.github/workflows/require-pr-branch.yml) | `require-pr-branch` action |
+| [`promote-branch-pr.yml`](.github/workflows/promote-branch-pr.yml) | Open a PR from `stage` (or another head) into `main` when the head is ahead |
+| [`auto-merge-aged-pr.yml`](.github/workflows/auto-merge-aged-pr.yml) | Merge that PR with a merge commit after it has been open long enough, unless it is labelled to hold |
 | [`semantic-release.yml`](.github/workflows/semantic-release.yml) | `semantic-release` action |
 | [`deploy-cloudflare-pages.yml`](.github/workflows/deploy-cloudflare-pages.yml) | `deploy-cloudflare-pages` action |
 | [`deploy-supabase.yml`](.github/workflows/deploy-supabase.yml) | `deploy-supabase` action |
 
 Keep [semantic-release](https://github.com/semantic-release/semantic-release) config (`.releaserc.json`) in the **caller**.
+
+### Daily promotion and delayed merge
+
+Callers schedule these. Cron only runs from the repository default branch.
+
+```yaml
+# .github/workflows/daily-stage-pr.yml
+name: Daily stage PR
+on:
+  schedule:
+    - cron: "0 22 * * *"   # 22:00 UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  promote:
+    uses: buildfoundry/github-actions/.github/workflows/promote-branch-pr.yml@main
+    secrets:
+      token: ${{ secrets.RELEASE_GITHUB_TOKEN }}
+    with:
+      head: stage
+      base: main
+      title: "chore(internal): promote stage"
+```
+
+```yaml
+# .github/workflows/auto-merge-aged-pr.yml
+name: Auto-merge aged stage PR
+on:
+  schedule:
+    - cron: "30 22 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  merge:
+    uses: buildfoundry/github-actions/.github/workflows/auto-merge-aged-pr.yml@main
+    secrets:
+      token: ${{ secrets.RELEASE_GITHUB_TOKEN }}
+    with:
+      min-age-hours: 48
+      hold-labels: |
+        in progress
+        may contain a bug
+        do not merge
+```
+
+Use a PAT or GitHub App token (`RELEASE_GITHUB_TOKEN`) to open the PR so CI runs. `GITHUB_TOKEN` PRs do not trigger workflows. Merge with a **merge commit**, not squash, so each Conventional Commit stays intact for release notes. Enable **Allow auto-merge** and **Allow merge commits** on the repository. Label a PR `in progress`, `may contain a bug`, or `do not merge` (or mark it draft) to hold it.
 
 ## Compose in your repo
 

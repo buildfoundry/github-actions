@@ -1,0 +1,74 @@
+# Open a PR from a head branch (usually stage) into a protected base (usually main)
+# when the head is ahead. No-ops when there is nothing to promote or a PR is already open.
+name: Promote branch PR
+
+on:
+  workflow_call:
+    inputs:
+      head:
+        description: Branch that holds work to promote
+        type: string
+        default: stage
+      base:
+        description: Protected branch the PR should target
+        type: string
+        default: main
+      title:
+        description: Conventional Commits title for the promotion PR
+        type: string
+        default: "chore(internal): promote stage"
+    secrets:
+      token:
+        description: GitHub token that can open PRs and trigger CI (PAT or GitHub App)
+        required: false
+
+jobs:
+  promote:
+    name: Open ${{ inputs.head }} → ${{ inputs.base }} PR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Create promotion PR when ${{ inputs.head }} is ahead
+        env:
+          GH_TOKEN: ${{ secrets.token || github.token }}
+          HEAD: ${{ inputs.head }}
+          BASE: ${{ inputs.base }}
+          TITLE: ${{ inputs.title }}
+        run: |
+          set -euo pipefail
+          git fetch origin "$BASE" "$HEAD"
+          ahead="$(git rev-list --count "origin/${BASE}..origin/${HEAD}")"
+          echo "$HEAD is $ahead commit(s) ahead of $BASE"
+          if [ "$ahead" -eq 0 ]; then
+            echo "Nothing to promote."
+            exit 0
+          fi
+          if git diff --quiet "origin/${BASE}...origin/${HEAD}"; then
+            echo "Ahead on commits but the PR diff is empty."
+            exit 0
+          fi
+
+          existing="$(gh pr list --base "$BASE" --head "$HEAD" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            echo "PR #$existing is already open."
+            gh pr view "$existing" --json url --jq .url
+            exit 0
+          fi
+
+          {
+            echo "Daily promotion of \`$HEAD\` into \`$BASE\`."
+            echo
+            echo "## Commits"
+            git log --format='- %s' "origin/${BASE}..origin/${HEAD}"
+            echo
+            echo "## Merge"
+            echo "Merge with a **merge commit** (not squash) so each commit keeps its own release note."
+            echo "Auto-merge runs after two days unless the PR has \`in progress\`, \`may contain a bug\`, or \`do not merge\`."
+          } > /tmp/pr-body.md
+
+          gh pr create --base "$BASE" --head "$HEAD" --title "$TITLE" --body-file /tmp/pr-body.md

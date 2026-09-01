@@ -1,0 +1,113 @@
+# Merge an aged promotion PR with a merge commit once it has been open long enough
+# and is not labelled as still in progress or possibly buggy.
+name: Auto-merge aged PR
+
+on:
+  workflow_call:
+    inputs:
+      head:
+        type: string
+        default: stage
+      base:
+        type: string
+        default: main
+      min-age-hours:
+        description: Hours a PR must stay open before auto-merge
+        type: number
+        default: 48
+      hold-labels:
+        description: Newline-separated labels that block auto-merge (matched case-insensitively)
+        type: string
+        default: |
+          in progress
+          may contain a bug
+          do not merge
+    secrets:
+      token:
+        required: false
+
+jobs:
+  merge:
+    name: Merge aged ${{ inputs.head }} → ${{ inputs.base }} PRs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Auto-merge qualifying PRs
+        env:
+          GH_TOKEN: ${{ secrets.token || github.token }}
+          HEAD: ${{ inputs.head }}
+          BASE: ${{ inputs.base }}
+          MIN_AGE_HOURS: ${{ inputs.min-age-hours }}
+          HOLD_LABELS: ${{ inputs.hold-labels }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json, os, subprocess, sys
+          from datetime import datetime, timezone
+
+          head = os.environ["HEAD"]
+          base = os.environ["BASE"]
+          min_age_hours = float(os.environ["MIN_AGE_HOURS"])
+          hold = {
+              line.strip().lower()
+              for line in os.environ["HOLD_LABELS"].splitlines()
+              if line.strip()
+          }
+
+          raw = subprocess.check_output(
+              [
+                  "gh", "pr", "list",
+                  "--base", base,
+                  "--head", head,
+                  "--state", "open",
+                  "--json", "number,title,createdAt,isDraft,labels,url,mergeable",
+              ],
+              text=True,
+          )
+          prs = json.loads(raw)
+          now = datetime.now(timezone.utc)
+          merged = 0
+          blocked = 0
+          too_new = 0
+
+          for pr in prs:
+              number = pr["number"]
+              if pr.get("isDraft"):
+                  print(f"#{number} is a draft — skip")
+                  blocked += 1
+                  continue
+              labels = {str(item.get("name", "")).lower() for item in pr.get("labels") or []}
+              held = sorted(labels & hold)
+              if held:
+                  print(f"#{number} held by labels: {', '.join(held)}")
+                  blocked += 1
+                  continue
+              created = datetime.fromisoformat(pr["createdAt"].replace("Z", "+00:00"))
+              age_hours = (now - created).total_seconds() / 3600
+              if age_hours < min_age_hours:
+                  print(f"#{number} is {age_hours:.1f}h old — wait until {min_age_hours:g}h")
+                  too_new += 1
+                  continue
+              print(f"Merging #{number} ({pr['title']}) with a merge commit")
+              queued = subprocess.run(
+                  ["gh", "pr", "merge", str(number), "--merge", "--auto"],
+                  text=True,
+                  capture_output=True,
+              )
+              if queued.returncode != 0:
+                  immediate = subprocess.run(
+                      ["gh", "pr", "merge", str(number), "--merge"],
+                      text=True,
+                      capture_output=True,
+                  )
+                  if immediate.returncode != 0:
+                      sys.stderr.write(queued.stdout + queued.stderr)
+                      sys.stderr.write(immediate.stdout + immediate.stderr)
+                      print(f"::error::Could not auto-merge #{number}. Check conflicts, required reviews, and Actions merge permission.")
+                      sys.exit(1)
+              merged += 1
+
+          print(f"Merged or queued: {merged}; waiting: {too_new}; held: {blocked}")
+          PY
