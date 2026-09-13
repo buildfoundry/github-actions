@@ -33,14 +33,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          token: ${{ secrets.token || github.token }}
       - name: Create promotion PR when ${{ inputs.head }} is ahead
         env:
-          GH_TOKEN: ${{ secrets.token || github.token }}
+          CANDIDATE_TOKEN: ${{ secrets.token }}
+          FALLBACK_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           HEAD: ${{ inputs.head }}
           BASE: ${{ inputs.base }}
           TITLE: ${{ inputs.title }}
         run: |
           set -euo pipefail
+
+          if [ -n "${CANDIDATE_TOKEN}" ] && GH_TOKEN="${CANDIDATE_TOKEN}" gh pr list --repo "$GH_REPO" --limit 1 >/dev/null 2>&1; then
+            export GH_TOKEN="${CANDIDATE_TOKEN}"
+            echo "Using the release token"
+          else
+            if [ -n "${CANDIDATE_TOKEN}" ]; then
+              echo "Release token was rejected; using the workflow token"
+            else
+              echo "No release token; using the workflow token"
+            fi
+            export GH_TOKEN="${FALLBACK_TOKEN}"
+          fi
+
           git fetch origin "$BASE" "$HEAD"
           ahead="$(git rev-list --count "origin/${BASE}..origin/${HEAD}")"
           echo "$HEAD is $ahead commit(s) ahead of $BASE"
@@ -53,10 +69,12 @@ jobs:
             exit 0
           fi
 
-          existing="$(gh pr list --base "$BASE" --head "$HEAD" --state open --json number --jq '.[0].number // empty')"
+          owner="${GH_REPO%%/*}"
+          head_ref="${owner}:${HEAD}"
+          existing="$(gh pr list --repo "$GH_REPO" --base "$BASE" --head "$head_ref" --state open --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then
             echo "PR #$existing is already open."
-            gh pr view "$existing" --json url --jq .url
+            gh pr view "$existing" --repo "$GH_REPO" --json url --jq .url
             exit 0
           fi
 
@@ -71,4 +89,15 @@ jobs:
             echo "Auto-merge runs after two days unless the PR has \`in progress\`, \`may contain a bug\`, or \`do not merge\`."
           } > /tmp/pr-body.md
 
-          gh pr create --base "$BASE" --head "$HEAD" --title "$TITLE" --body-file /tmp/pr-body.md
+          if gh pr create --repo "$GH_REPO" --base "$BASE" --head "$HEAD" --title "$TITLE" --body-file /tmp/pr-body.md; then
+            exit 0
+          fi
+
+          existing="$(gh pr list --repo "$GH_REPO" --base "$BASE" --head "$head_ref" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            echo "PR #$existing is already open."
+            exit 0
+          fi
+
+          echo "::error::Could not open the promotion PR. Put a valid RELEASE_GITHUB_TOKEN on the repository (scheduled jobs do not see production-only secrets), and allow Actions to create pull requests."
+          exit 1

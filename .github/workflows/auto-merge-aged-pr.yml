@@ -36,17 +36,33 @@ jobs:
     steps:
       - name: Auto-merge qualifying PRs
         env:
-          GH_TOKEN: ${{ secrets.token || github.token }}
+          CANDIDATE_TOKEN: ${{ secrets.token }}
+          FALLBACK_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           HEAD: ${{ inputs.head }}
           BASE: ${{ inputs.base }}
           MIN_AGE_HOURS: ${{ inputs.min-age-hours }}
           HOLD_LABELS: ${{ inputs.hold-labels }}
         run: |
           set -euo pipefail
+
+          if [ -n "${CANDIDATE_TOKEN}" ] && GH_TOKEN="${CANDIDATE_TOKEN}" gh pr list --repo "$GH_REPO" --limit 1 >/dev/null 2>&1; then
+            export GH_TOKEN="${CANDIDATE_TOKEN}"
+            echo "Using the release token"
+          else
+            if [ -n "${CANDIDATE_TOKEN}" ]; then
+              echo "Release token was rejected; using the workflow token"
+            else
+              echo "No release token; using the workflow token"
+            fi
+            export GH_TOKEN="${FALLBACK_TOKEN}"
+          fi
+
           python3 <<'PY'
           import json, os, subprocess, sys
           from datetime import datetime, timezone
 
+          repo = os.environ["GH_REPO"]
           head = os.environ["HEAD"]
           base = os.environ["BASE"]
           min_age_hours = float(os.environ["MIN_AGE_HOURS"])
@@ -55,12 +71,15 @@ jobs:
               for line in os.environ["HOLD_LABELS"].splitlines()
               if line.strip()
           }
+          owner = repo.split("/", 1)[0]
+          head_ref = f"{owner}:{head}"
 
           raw = subprocess.check_output(
               [
                   "gh", "pr", "list",
+                  "--repo", repo,
                   "--base", base,
-                  "--head", head,
+                  "--head", head_ref,
                   "--state", "open",
                   "--json", "number,title,createdAt,isDraft,labels,url,mergeable",
               ],
@@ -71,6 +90,22 @@ jobs:
           merged = 0
           blocked = 0
           too_new = 0
+          waiting = 0
+
+          def merge_output(result):
+              return (result.stdout or "") + (result.stderr or "")
+
+          def is_wait_error(text):
+              lower = text.lower()
+              needles = (
+                  "not mergeable",
+                  "required status",
+                  "review",
+                  "auto-merge is not allowed",
+                  "pull request is in draft",
+                  "pending",
+              )
+              return any(needle in lower for needle in needles)
 
           for pr in prs:
               number = pr["number"]
@@ -90,24 +125,41 @@ jobs:
                   print(f"#{number} is {age_hours:.1f}h old — wait until {min_age_hours:g}h")
                   too_new += 1
                   continue
+              if pr.get("mergeable") == "CONFLICTING":
+                  print(f"::error::#{number} has merge conflicts.")
+                  sys.exit(1)
+              if pr.get("mergeable") and pr.get("mergeable") != "MERGEABLE":
+                  print(f"#{number} is {pr['mergeable']} — wait for checks or reviews")
+                  waiting += 1
+                  continue
               print(f"Merging #{number} ({pr['title']}) with a merge commit")
               queued = subprocess.run(
-                  ["gh", "pr", "merge", str(number), "--merge", "--auto"],
+                  ["gh", "pr", "merge", str(number), "--repo", repo, "--merge", "--auto"],
                   text=True,
                   capture_output=True,
               )
-              if queued.returncode != 0:
-                  immediate = subprocess.run(
-                      ["gh", "pr", "merge", str(number), "--merge"],
-                      text=True,
-                      capture_output=True,
-                  )
-                  if immediate.returncode != 0:
-                      sys.stderr.write(queued.stdout + queued.stderr)
-                      sys.stderr.write(immediate.stdout + immediate.stderr)
-                      print(f"::error::Could not auto-merge #{number}. Check conflicts, required reviews, and Actions merge permission.")
-                      sys.exit(1)
-              merged += 1
+              if queued.returncode == 0:
+                  merged += 1
+                  continue
+              immediate = subprocess.run(
+                  ["gh", "pr", "merge", str(number), "--repo", repo, "--merge"],
+                  text=True,
+                  capture_output=True,
+              )
+              if immediate.returncode == 0:
+                  merged += 1
+                  continue
+              detail = merge_output(queued) + merge_output(immediate)
+              sys.stderr.write(detail)
+              if is_wait_error(detail):
+                  print(f"#{number} is not ready to merge yet — will retry next run")
+                  waiting += 1
+                  continue
+              print(
+                  f"::error::Could not auto-merge #{number}. "
+                  "Check RELEASE_GITHUB_TOKEN (repository secret), required reviews, and merge-commit permission."
+              )
+              sys.exit(1)
 
-          print(f"Merged or queued: {merged}; waiting: {too_new}; held: {blocked}")
+          print(f"Merged or queued: {merged}; waiting: {too_new + waiting}; held: {blocked}")
           PY

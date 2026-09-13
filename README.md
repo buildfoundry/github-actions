@@ -127,7 +127,7 @@ jobs:
         do not merge
 ```
 
-Use a PAT or GitHub App token (`RELEASE_GITHUB_TOKEN`) to open the PR so CI runs. `GITHUB_TOKEN` PRs do not trigger workflows. Merge with a **merge commit**, not squash, so each Conventional Commit stays intact for release notes. Enable **Allow auto-merge** and **Allow merge commits** on the repository. Label a PR `in progress`, `may contain a bug`, or `do not merge` (or mark it draft) to hold it.
+Use a PAT or GitHub App token (`RELEASE_GITHUB_TOKEN`) as a **repository** secret so CI runs on the opened PR. Scheduled jobs do not see `production`-only secrets. If that token is missing or rejected, the workflow token is used instead; those PRs will not trigger CI. Enable **Allow GitHub Actions to create and approve pull requests**, **Allow auto-merge**, and **Allow merge commits**. Label a PR `in progress`, `may contain a bug`, or `do not merge` (or mark it draft) to hold it.
 
 ## Compose in your repo
 
